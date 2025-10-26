@@ -1,0 +1,91 @@
+README for bash-2.05b BOFH 0.0.1 patch
+
+What this patch does is basically to log commands run from bash to syslog 
+under the USER facility, the advantages of this is that a program does not
+need elevated privileges to send to syslog, so a shell run by a user can log
+the commands the users issues to syslog but(providing you have sane syslog
+file permissions) the user cannot modify or erase logentries like they can
+with their .bash_history which contains pretty much the same information but 
+is owned by the user in his home directory and also is possible to evade by
+setting the HISTFILE variable to NULL. 
+
+To apply this patch the following commands should be sufficent for most
+people:
+
+tar zxvf bash-2.05b.tar.gz
+tar zxvf bash-bofh-2.05b-0.0.1.tar.gz
+cd bash-2.05b
+cat ../bash-bofh-2.05b-0.0.1/bash-bofh-2.05b-0.0.1 | patch -p1
+
+
+**
+The patch provides you with four new directives to configure
+
+--enable-bofh		(default)
+
+Enables bash-bofh logging, this is the default when the bash-bofh patch
+is applied and does not need to be specified. It has a corresponding 
+--disable-bofh to disable bash-bofh logging.
+
+--disable-script-bofh	(default)
+
+As default bash-bofh does not log commmands run from a shellscript but 
+only those that are run in an interactive shell. Enabling logging of 
+non-interactive commands can be fairly noisy since it means all commands
+run in /etc/rc.d/* , /etc/profile upon login etc etc is logged.
+
+Nevertheless if you want to log such commands also you can pass the 
+--enable-script-bofh option to configure
+
+--with-bofh-logfacility	(defaults to LOG_USER)
+
+This directive controls under which syslog facility bash-bofh should write
+to. It defaults to the LOG_USER facility. "man 3 syslog" or 
+"cat /usr/include/syslog.h" should provide you with a list of available 
+syslog facilities (and levels). For example, to tell bash-bofh to write
+to the LOG_LOCAL0 facility instead of LOG_USER you would give the following
+directive to configure:
+
+--with-bofh-logfacility=LOG_LOCAL0
+
+--with-bofh-loglevel	(defaults to LOG_INFO)
+
+This directive is simliar to --with-bofh-logfacility but controls which
+loglevel bash bofh should write to instead of facility. It defaults to
+LOG_INFO. For example, to tell bash-bofh to write with loglevel LOG_DEBUG
+instead of LOG_INFO you would give the following directive to configure:
+
+--with-bofh-loglevel=LOG_DEBUG
+
+
+**
+Available in the subdirectory bash-bofh-2.05-0.0.1/split-userlog of this
+archive is a utility to split a bash-bofh logfile into a USERNAME.log file
+for each username present in the bash-bofh logfile. 
+
+To install it the following commands should be sufficent,
+
+cd split-userlog
+make install
+
+This will install the binary as /usr/local/sbin/split-userlog 
+with 755 permissions.
+
+The syntax for using it is split-userlog LOGFILE <OUTPUT_DIRECTORY>
+
+LOGFILE should only contain bash-bofh lines. OUTPUT_DIRECTORY is optional,
+if it is given split-userlog will write it's output to 
+OUTPUT_DIRECTORY/USERNAME.log otherwise it will write to USERNAME.log
+in the current working directory.
+
+**
+Now, before you start screaming about ways you can circumvent this logging, I
+am aware of them and there are about a zillion of them. The intention
+of this patch was never to provide _ABSOLUTE_ logging of all commands run
+by a user or a daemon or ghosts in your computer. The only way to provide
+that is by doing it on kernel level by full auditing and then we're really
+talking performance losses. Nevertheless this patch gives you a pretty
+good ability to keep an eye on your users. 
+
+EF <ef@ccitt5.net> 
+http://www.ccitt5.net

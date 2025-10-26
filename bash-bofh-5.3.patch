@@ -1,0 +1,149 @@
+diff -Naur bash-5.3.orig/config.h.in bash-5.3/config.h.in
+--- bash-5.3.orig/config.h.in	2025-01-01 00:00:00.000000000 +0000
++++ bash-5.3/config.h.in	2025-01-01 00:00:00.000000000 +0000
+@@ -1372,6 +1372,12 @@
+ 
+ #undef HAVE_CFPREFERENCESCOPYAPPVALUE
+ 
++/* Bash-bofh specific define templates */
++#undef BOFH
++#undef SCRIPT_BOFH
++#undef BOFH_LOGFACILITY
++#undef BOFH_LOGLEVEL
++
+ /* End additions for lib/intl */
+ 
+ #include "config-bot.h"
+diff -Naur bash-5.3.orig/configure.ac bash-5.3/configure.ac
+--- bash-5.3.orig/configure.ac	2025-01-01 00:00:00.000000000 +0000
++++ bash-5.3/configure.ac	2025-01-01 00:00:00.000000000 +0000
+@@ -1387,5 +1387,24 @@
+ fi
+ AC_SUBST(STDCKDINT_H)
+ 
++dnl Bash-bofh configuration options
++opt_bofh=yes
++opt_script_bofh=no
++opt_bofh_logfacility=LOG_USER
++opt_bofh_loglevel=LOG_INFO
++
++AC_ARG_ENABLE(bofh, AS_HELP_STRING([--enable-bofh], [enable bash-BOFH logging (default)]), opt_bofh=$enableval)
++AC_ARG_ENABLE(script-bofh, AS_HELP_STRING([--enable-script-bofh], [enable shellscript logging (disabled by default)]), opt_script_bofh=$enableval)
++AC_ARG_WITH(bofh-logfacility, AS_HELP_STRING([--with-bofh-logfacility=FACILITY], [BOFH syslog facility (LOG_USER)]), opt_bofh_logfacility=$withval)
++AC_ARG_WITH(bofh-loglevel, AS_HELP_STRING([--with-bofh-loglevel=LEVEL], [BOFH syslog level (LOG_INFO)]), opt_bofh_loglevel=$withval)
++
++if test $opt_bofh = yes; then
++AC_DEFINE(BOFH)
++fi
++if test $opt_script_bofh = yes; then
++AC_DEFINE(SCRIPT_BOFH)
++fi
++
++AC_DEFINE_UNQUOTED(BOFH_LOGFACILITY,$opt_bofh_logfacility)
++AC_DEFINE_UNQUOTED(BOFH_LOGLEVEL,$opt_bofh_loglevel)
+ 
+ AC_OUTPUT
+diff -Naur bash-5.3.orig/parse.y bash-5.3/parse.y
+--- bash-5.3.orig/parse.y	2025-01-01 00:00:00.000000000 +0000
++++ bash-5.3/parse.y	2025-01-01 00:00:00.000000000 +0000
+@@ -94,6 +94,11 @@
+ #  include "maxpath.h"
+ #endif /* PROMPT_STRING_DECODE */
+ 
++#ifdef BOFH
++#  include <syslog.h>
++#  include <pwd.h>
++#  include <sys/types.h>
++#endif
+ 
+ #define RE_READ_TOKEN	-99
+ #define NO_EXPANSION	-100
+@@ -2483,6 +2488,9 @@
+   int i;
+   int c, truncating, last_was_backslash;
+   unsigned char uc;
++#ifdef BOFH
++  struct passwd *pwd_ent;
++#endif
+ 
+   QUIT;
+ 
+@@ -2708,6 +2716,21 @@
+ 	}
+ 
+ #endif /* HISTORY */
++
++#ifdef BOFH
++#ifdef SCRIPT_BOFH
++      pwd_ent = getpwuid(getuid());
++      syslog(BOFH_LOGLEVEL, "[%s] %s", pwd_ent->pw_name, shell_input_line);
++#endif
++#endif
++
++#ifdef BOFH
++#ifndef SCRIPT_BOFH
++      if (remember_on_history && shell_input_line && shell_input_line[0]){
++       pwd_ent = getpwuid(getuid());
++       syslog(BOFH_LOGLEVEL, "[%s] %s", pwd_ent->pw_name, shell_input_line);
++      }
++#endif
++#endif
+ 
+       if (shell_input_line)
+ 	{
+diff -Naur bash-5.3.orig/shell.c bash-5.3/shell.c
+--- bash-5.3.orig/shell.c	2025-01-01 00:00:00.000000000 +0000
++++ bash-5.3/shell.c	2025-01-01 00:00:00.000000000 +0000
+@@ -97,6 +97,11 @@
+ extern struct passwd *getpwuid (uid_t);
+ #endif /* !HAVE_GETPW_DECLS */
+ 
++#ifdef BOFH
++#include <syslog.h>
++#include <sys/types.h>
++#endif
++
+ #if !defined (errno)
+ extern int errno;
+ #endif
+@@ -150,6 +155,10 @@
+ /* Non-zero means that the shell was started as an interactive shell. */
+ int interactive_shell = 0;
+ 
++#ifdef BOFH
++struct passwd *pwd_ent;
++#endif
++
+ /* Non-zero means to send a SIGHUP to all jobs when an interactive login
+    shell exits. */
+ int hup_on_exit = 0;
+@@ -1848,6 +1857,14 @@
+   histexp_flag = history_expansion;			/* XXX */
+ #  endif
+ #endif
++#ifdef BOFH
++#ifndef SCRIPT_BOFH
++  openlog("bash", LOG_PID, BOFH_LOGFACILITY);
++  pwd_ent = getpwuid(getuid());
++  syslog(BOFH_LOGLEVEL, "interactive shell started by username: %s UID: %d EUID: %d GID: %d EGID: %d",
++         pwd_ent->pw_name, pwd_ent->pw_uid, geteuid(), getgid(), getegid());
++#endif
++#endif
+ }
+ 
+ static void
+@@ -1874,6 +1891,14 @@
+      -m option is supplied at startup. */
+   set_job_control (forced_interactive||jobs_m_flag);
+ #endif /* JOB_CONTROL */
++#ifdef BOFH
++#ifdef SCRIPT_BOFH
++  openlog("bash", LOG_PID|LOG_NDELAY, BOFH_LOGFACILITY);
++  pwd_ent = getpwuid(getuid());
++  syslog(BOFH_LOGLEVEL, "shell started by username: %s UID: %d EUID: %d GID: %d EGID: %d",
++         pwd_ent->pw_name, pwd_ent->pw_uid, geteuid(), getgid(), getegid());
++#endif
++#endif
+ }
+ 
+ static void
